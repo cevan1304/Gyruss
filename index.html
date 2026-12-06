@@ -179,9 +179,8 @@ gameframe.src='campaign.html?v=9.1';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const duration=45,visualDuration=40,interval=3.55,angles=[-3.4,3.7,-2.3,4.1,-4.2,2.6,-2.8,3.4,-3.1,1.8];
 let images=[],W=0,H=0,t=0,playing=false,ready=false,started=false,last=0;
-const INTRO_START_TIMEOUT=2000, INTRO_STALL_TIMEOUT=6000;
+const INTRO_STALL_TIMEOUT=6000;
 let introAudioTime=0,introProgressAt=0,introAttempt=0,introRetry=false,introReload=false;
-let introAutoRetried=false,introAudioAdvanced=false;
 let introAudioReady=false,introAudioLoading=false,introAudioError=false,introBlobURL='';
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const ease=x=>1-Math.pow(1-clamp(x),3),smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
@@ -243,13 +242,9 @@ function introPlaybackFailed(reload){
  introRetry=true;
  if(reload)introReload=true;
  pause();
- if(!introAutoRetried&&!document.hidden&&innerWidth>innerHeight&&!gameStarted&&!wantsGame){
-  // Reset the same media element, just as a manual retry would. Keep the visual time.
-  introAutoRetried=true;introReload=true;play();return;
- }
  $('message').textContent='Intro music stopped. Tap Retry intro music or Skip intro.';
 }
-function play(){
+function play(doubleStart=false){
  if(!ready||!introAudioReady||innerWidth<=innerHeight||gameStarted||wantsGame||playing)return;
  if(t>=duration)t=0;
  started=true;$('cover').hidden=true;$('skip').hidden=false;
@@ -257,16 +252,20 @@ function play(){
  const attempt=++introAttempt;
  $('message').textContent=recover?'Restarting intro music…':'Starting intro music…';
  try{
-  if(recover&&(introReload||music.error)){introReload=false;music.load()}
+  if(doubleStart){
+   // Prime and restart the same player within the pilot's click, before the intro clock advances.
+   try{Promise.resolve(music.play()).catch(()=>{})}catch{}
+   music.pause();music.load();introReload=false;
+  }else if(recover&&(introReload||music.error)){introReload=false;music.load()}
   if(music.currentTime!==t)music.currentTime=t;
-  introAudioTime=t;introProgressAt=performance.now();introAudioAdvanced=false;
+  introAudioTime=t;introProgressAt=performance.now();
   Promise.resolve(music.play()).catch(error=>{
    if(attempt===introAttempt)introPlaybackFailed(error?.name!=='NotAllowedError'&&error?.name!=='AbortError');
   });
  }catch{introPlaybackFailed(true)}
 }
-function reset(){if(innerWidth<=innerHeight)return;document.body.classList.remove('menu');pause();t=0;introAutoRetried=false;play();draw()}
-$('resumeIntro').onclick=play;
+function reset(){if(innerWidth<=innerHeight)return;document.body.classList.remove('menu');pause();t=0;play(true);draw()}
+$('resumeIntro').onclick=()=>play();
 $('start').onclick=()=>{if(introAudioError){loadIntroMusic();return}if(ready&&gameReady&&introAudioReady&&innerWidth>innerHeight)showPilot()};$('restart').onclick=reset;
 $('toggle').onclick=()=>{if(!started||t>=duration){reset();return}if(playing)pause();else play()};
 $('seek').oninput=()=>{t=Number($('seek').value);started=true;$('cover').hidden=true;music.currentTime=t;if(t>=duration){pause();launchGame()}draw();state()};
@@ -285,10 +284,10 @@ function frame(now){
  if(playing){
   const audioTime=Number(music.currentTime)||0;
   if(!music.seeking&&audioTime>introAudioTime+.001){
-   t=Math.min(duration,audioTime);introAudioTime=audioTime;introProgressAt=now;introAudioAdvanced=true;
+   t=Math.min(duration,audioTime);introAudioTime=audioTime;introProgressAt=now;
    const message=$('message');
    if(message.textContent==='Starting intro music…'||message.textContent==='Restarting intro music…')message.textContent='';
-  }else if(now-introProgressAt>=(introAutoRetried||introAudioAdvanced?INTRO_STALL_TIMEOUT:INTRO_START_TIMEOUT))introPlaybackFailed(true);
+  }else if(now-introProgressAt>=INTRO_STALL_TIMEOUT)introPlaybackFailed(true);
   if(t>=duration)launchGame();
   if(now-lastCinemaDraw>=1000/30-.5){draw();lastCinemaDraw=now}
  }
