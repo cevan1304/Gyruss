@@ -19,7 +19,7 @@ body.menu .bar,body.menu .brand,body.menu #mute,body.menu #skip{display:none!imp
 </style><link rel="stylesheet" href="touch-controls.css?v=1"></head><body class="menu"><div id="rotateGate" role="status"><span>↻</span><strong>Rotate your device to landscape</strong><p>GYRUSS is played in landscape only.</p></div>
 <iframe id="cloudBridge" title="Google Sheets leaderboard connection" aria-hidden="true" tabindex="-1" style="position:absolute;width:0;height:0;border:0;visibility:hidden;pointer-events:none"></iframe>
 <audio id="music" preload="metadata" src="assets/intro-music-4530068365.m4a?v=9"></audio><iframe id="gameframe" title="Gyruss — five-level campaign" allow="fullscreen; autoplay" allowfullscreen hidden></iframe><canvas id="stage" aria-label="Comic intro: Aurora pilot sets out to defend Earth"></canvas>
-<div class="brand">GYRUSS <span>/ AURORA</span></div><div class="top"><button id="skip" hidden>Skip intro</button><button id="mute" aria-label="Mute" aria-pressed="false">Sound: on</button> <button id="full">Fullscreen</button></div>
+<div class="brand">GYRUSS <span>/ AURORA</span></div><div class="top"><button id="resumeIntro" hidden>Resume intro</button><button id="skip" hidden>Skip intro</button><button id="mute" aria-label="Mute" aria-pressed="false">Sound: on</button> <button id="full">Fullscreen</button></div>
 <div hidden inert aria-hidden="true" style="display:none"><button id="toggle" disabled>Pause</button><button id="restart" disabled aria-label="Play from the beginning">↻ Replay</button><input id="seek" type="range" min="0" max="45" step="0.05" value="0" aria-label="Intro time" disabled><span id="time">0:00 / 0:40</span></div>
 <div class="cover" id="cover"><img class="title-poster" src="assets/title-poster-72a6e94757.webp?v=9" alt="GYRUSS — printed arcade poster featuring Aurora"><button class="primary" id="start" disabled>START</button><span id="load" hidden></span></div><div id="message" role="status"></div>
 
@@ -179,6 +179,7 @@ gameframe.src='campaign.html?v=9.1';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const duration=45,visualDuration=40,interval=3.55,angles=[-3.4,3.7,-2.3,4.1,-4.2,2.6,-2.8,3.4,-3.1,1.8];
 let images=[],W=0,H=0,t=0,playing=false,ready=false,started=false,last=0;
+let introSilent=false,introAudioTime=0,introAudioStall=0,introAttempt=0;
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
 const ease=x=>1-Math.pow(1-clamp(x),3),smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
 function resize(){W=innerWidth;H=innerHeight;const d=Math.min(devicePixelRatio||1,2);c.width=Math.round(W*d);c.height=Math.round(H*d);ctx.setTransform(d,0,0,d,0,0);draw()}
@@ -201,17 +202,21 @@ function draw(){ctx.fillStyle='#040911';ctx.fillRect(0,0,W,H);let bg=ctx.createR
  document.body.classList.toggle('cinema',t>35);
  c.setAttribute('aria-label',names[top]);
 }
-function state(){ $('toggle').textContent=t>=duration?'Play again':playing?'Pause':'Resume'; }
-function pause(){playing=false;music.pause();state()}
-function play(){if(!ready||innerWidth<=innerHeight)return;if(t>=duration)t=0;started=true;$('cover').hidden=true;music.currentTime=t;playing=true;state();music.play().then(()=>{$('message').textContent=''}).catch(()=>{if(playing){pause();$('message').textContent='Audio did not start. Tap Resume.'}})}
-function reset(){if(innerWidth<=innerHeight)return;document.body.classList.remove('menu');$('skip').hidden=false;music.pause();t=0;play();draw()}
+function state(){ $('toggle').textContent=t>=duration?'Play again':playing?'Pause':'Resume';$('resumeIntro').hidden=!started||playing||gameStarted||wantsGame||t>=duration; }
+function pause(){introAttempt++;playing=false;music.pause();state()}
+function silentIntro(){introSilent=true;music.pause();introAudioStall=0;}
+function play(){if(!ready||innerWidth<=innerHeight||gameStarted||wantsGame)return;if(t>=duration)t=0;started=true;$('cover').hidden=true;playing=true;last=performance.now();state();const attempt=++introAttempt;
+if(introSilent)return;
+try{music.currentTime=t;introAudioTime=music.currentTime;introAudioStall=0;Promise.resolve(music.play()).catch(()=>{if(attempt===introAttempt&&playing)silentIntro()})}catch{silentIntro()}}
+function reset(){if(innerWidth<=innerHeight)return;document.body.classList.remove('menu');$('skip').hidden=false;pause();introSilent=false;t=0;play();draw()}
+$('resumeIntro').onclick=play;
 $('start').onclick=()=>{if(innerWidth>innerHeight)showPilot()};$('restart').onclick=reset;
 $('toggle').onclick=()=>{if(!started||t>=duration){reset();return}if(playing)pause();else play()};
 $('seek').oninput=()=>{t=Number($('seek').value);started=true;$('cover').hidden=true;music.currentTime=t;if(t>=duration){pause();launchGame()}draw();state()};
 $('skip').onclick=()=>{if(!started||gameStarted||!$('pilotGate').hidden)return;music.pause();t=duration;launchGame()};
 $('mute').onclick=()=>{music.muted=!music.muted;$('mute').textContent=music.muted?'Sound: off':'Sound: on';$('mute').setAttribute('aria-pressed',String(music.muted));$('mute').setAttribute('aria-label',music.muted?'Unmute':'Mute')};
 music.addEventListener('ended',()=>{t=duration;pause();draw();launchGame()});
-music.addEventListener('error',()=>{pause();$('message').textContent='Music could not load. Open the HTML file in your browser.'});
+music.addEventListener('error',()=>{silentIntro()});
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen();try{await screen.orientation.lock('landscape')}catch{}}else throw Error('unsupported')}catch(e){$('message').textContent='Fullscreen is not supported by this browser.';setTimeout(()=>$('message').textContent='',3500)}};
 document.addEventListener('fullscreenchange',()=>{$('full').textContent='Fullscreen';resize()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)pause()});
@@ -219,7 +224,17 @@ addEventListener('keydown',e=>{if(gameStarted)return;if(e.target.tagName==='INPU
 function checkOrientation(){if(innerWidth<=innerHeight){if(playing)pause()}else if(wantsGame&&!gameStarted)launchGame()}addEventListener('resize',checkOrientation);addEventListener('orientationchange',checkOrientation);addEventListener('resize',resize);resize();
 let loaded=0;Promise.all(SOURCES.map(src=>new Promise((resolve,reject)=>{let im=new Image();im.onload=()=>{$('load').textContent=(++loaded)+' / 10';resolve(im)};im.onerror=reject;im.src=src}))).then(result=>{images=result;ready=true;['start','toggle','restart','seek'].forEach(id=>$(id).disabled=false);$('start').disabled=!gameReady;$('start').textContent='START';$('load').textContent='AURORA · EARTH DEFENSE';draw()}).catch(()=>{$('load').textContent='Images could not load. Open the file again in your browser.'});
 let lastCinemaDraw=-Infinity;
-function frame(now){if(playing){t=Math.min(duration,music.currentTime);if(t>=duration){pause();launchGame()}if(now-lastCinemaDraw>=1000/30-.5){draw();lastCinemaDraw=now}}last=now;if(!gameStarted)requestAnimationFrame(frame)}requestAnimationFrame(frame);
+function frame(now){const dt=Math.max(0,Math.min(.1,(now-last)/1000||0));last=now;
+if(playing){
+ if(introSilent)t=Math.min(duration,t+dt);
+ else{const audioTime=Number(music.currentTime)||0;
+  if(audioTime>introAudioTime+.001){t=Math.min(duration,Math.max(t,audioTime));introAudioTime=audioTime;introAudioStall=0}
+  else{introAudioStall+=dt;if(introAudioStall>=1.5)silentIntro()}
+ }
+ if(t>=duration){pause();launchGame()}
+ if(now-lastCinemaDraw>=1000/30-.5){draw();lastCinemaDraw=now}
+}
+if(!gameStarted)requestAnimationFrame(frame)}requestAnimationFrame(frame);
 // Photos 0–40 s; music tail and fade 40–45 s; then start the game automatically.
 
 connectCloud();
